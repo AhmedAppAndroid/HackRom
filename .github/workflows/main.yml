@@ -1,22 +1,21 @@
 
-name: Build HackROM APK
+name: Build HackROM 3.0
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build HackROM Android APK
+    name: HackROM Android APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup Java 17
@@ -25,24 +24,22 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK and Accept Licenses
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
           accept-android-sdk-licenses: true
           log-accepted-android-sdk-licenses: false
 
-      - name: Install Android SDK Packages
+      - name: Install SDK
         run: |
           sdkmanager --install \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: Install Gradle 8.9
+      - name: Setup Gradle
         run: |
-          curl -fL \
-            https://services.gradle.org/distributions/gradle-8.9-bin.zip \
-            -o gradle.zip
+          curl -fL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o gradle.zip
           unzip -q gradle.zip -d "$HOME"
           echo "$HOME/gradle-8.9/bin" >> "$GITHUB_PATH"
 
@@ -50,6 +47,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p app/src/main/java/com/ahmed/hackrom
+          mkdir -p app/src/main/res/drawable
 
           cat > settings.gradle <<'EOF'
           pluginManagement {
@@ -77,7 +75,7 @@ jobs:
           EOF
 
           cat > gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          org.gradle.jvmargs=-Xmx2048m
           android.useAndroidX=true
           EOF
 
@@ -94,8 +92,8 @@ jobs:
                   applicationId 'com.ahmed.hackrom'
                   minSdk 26
                   targetSdk 35
-                  versionCode 1
-                  versionName '1.0'
+                  versionCode 3
+                  versionName '3.0'
               }
           }
           EOF
@@ -104,6 +102,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <application
                   android:label="HackROM"
+                  android:icon="@drawable/hackrom_icon"
                   android:theme="@android:style/Theme.Material.Light.NoActionBar">
                   <activity
                       android:name=".MainActivity"
@@ -117,38 +116,77 @@ jobs:
           </manifest>
           EOF
 
+          python3 -m pip install Pillow
+
+          python3 <<'PY'
+          from PIL import Image, ImageDraw
+          img = Image.new("RGB", (512,512), "#151923")
+          d = ImageDraw.Draw(img)
+          d.rounded_rectangle((35,35,477,477), radius=100, fill="#283449")
+          d.rounded_rectangle((110,105,402,315), radius=85, fill="#8BE28B")
+          d.ellipse((180,185,210,215), fill="#18251B")
+          d.ellipse((302,185,332,215), fill="#18251B")
+          d.text((170,370), "ROMs", fill="white")
+          img.save("app/src/main/res/drawable/hackrom_icon.png")
+          PY
+
           cat > app/src/main/java/com/ahmed/hackrom/MainActivity.java <<'EOF'
           package com.ahmed.hackrom;
 
-          import android.app.Activity;
-          import android.app.AlertDialog;
-          import android.os.Bundle;
+          import android.app.*;
+          import android.os.*;
           import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
           import android.view.Gravity;
           import android.widget.*;
 
           public class MainActivity extends Activity {
+
+              int bg = Color.rgb(16,19,26);
+              int panel = Color.rgb(35,43,57);
+              int green = Color.rgb(139,226,139);
+
+              TextView engineStatus;
+              TextView vmStatus;
+              String selected = "";
+              boolean running = false;
+
               @Override
               public void onCreate(Bundle b) {
                   super.onCreate(b);
 
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(1);
-                  root.setPadding(24,32,24,24);
-                  root.setBackgroundColor(Color.rgb(16,19,26));
+                  root.setPadding(22,30,22,25);
+                  root.setBackgroundColor(bg);
 
                   TextView title = new TextView(this);
                   title.setText("HackROM");
                   title.setTextSize(32);
                   title.setTextColor(Color.WHITE);
-                  title.setGravity(Gravity.CENTER);
+                  title.setTypeface(null,Typeface.BOLD);
                   root.addView(title);
 
-                  TextView subtitle = new TextView(this);
-                  subtitle.setText("VIRTUAL ROM LIBRARY");
-                  subtitle.setTextColor(Color.LTGRAY);
-                  subtitle.setGravity(Gravity.CENTER);
-                  root.addView(subtitle);
+                  TextView heading = new TextView(this);
+                  heading.setText("ROMs");
+                  heading.setTextSize(21);
+                  heading.setTextColor(green);
+                  root.addView(heading);
+
+                  engineStatus = new TextView(this);
+                  engineStatus.setText(
+                      "AUTO ENGINE: Checking compatibility..."
+                  );
+                  engineStatus.setTextColor(Color.WHITE);
+                  engineStatus.setPadding(15,18,15,18);
+                  engineStatus.setBackground(round(panel));
+                  LinearLayout.LayoutParams ep =
+                      new LinearLayout.LayoutParams(-1,-2);
+                  ep.topMargin = 20;
+                  root.addView(engineStatus,ep);
+
+                  detectEngine();
 
                   String[] roms = {
                       "Evolution X",
@@ -158,24 +196,84 @@ jobs:
                   };
 
                   for (String rom : roms) {
-                      Button btn = new Button(this);
-                      btn.setText(rom);
-                      btn.setAllCaps(false);
-                      root.addView(btn);
+                      Button button = new Button(this);
+                      button.setText(rom);
+                      button.setAllCaps(false);
+                      root.addView(button);
 
-                      btn.setOnClickListener(v ->
-                          new AlertDialog.Builder(this)
-                          .setTitle(rom)
-                          .setMessage(
-                              "ROM profile selected. A compatible " +
-                              "virtual machine and ROM image are required."
-                          )
-                          .setPositiveButton("OK", null)
-                          .show()
-                      );
+                      button.setOnClickListener(v -> {
+                          selected = rom;
+                          running = false;
+                          vmStatus.setText(
+                              rom + " selected. Waiting for a compatible VM backend and guest image."
+                          );
+                      });
                   }
 
-                  setContentView(root);
+                  vmStatus = new TextView(this);
+                  vmStatus.setText("No virtual machine running.");
+                  vmStatus.setTextColor(Color.LTGRAY);
+                  vmStatus.setPadding(5,20,5,15);
+                  root.addView(vmStatus);
+
+                  Button start = new Button(this);
+                  start.setText("Start Virtual ROM");
+                  start.setAllCaps(false);
+                  root.addView(start);
+
+                  start.setOnClickListener(v -> {
+                      new AlertDialog.Builder(this)
+                          .setTitle("Virtual engine unavailable")
+                          .setMessage(
+                              "No compatible VM backend and ROM image " +
+                              "are configured. HackROM cannot boot a " +
+                              "genuine ROM yet. No files were installed."
+                          )
+                          .setPositiveButton("OK",null)
+                          .show();
+                  });
+
+                  Button stop = new Button(this);
+                  stop.setText("Stop Virtual ROM");
+                  stop.setAllCaps(false);
+                  root.addView(stop);
+
+                  stop.setOnClickListener(v -> {
+                      running = false;
+                      vmStatus.setText("Virtual machine is not running.");
+                  });
+
+                  TextView footer = new TextView(this);
+                  footer.setText(
+                      "HackROM 3.0 | Automatic engine detection"
+                  );
+                  footer.setTextColor(Color.GRAY);
+                  footer.setGravity(Gravity.CENTER);
+                  root.addView(footer);
+
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(root);
+                  setContentView(scroll);
+              }
+
+              void detectEngine() {
+                  if (Build.VERSION.SDK_INT >= 35) {
+                      engineStatus.setText(
+                          "AUTO ENGINE: Checking AVF / QEMU support\n" +
+                          "Backend integration required"
+                      );
+                  } else {
+                      engineStatus.setText(
+                          "AUTO ENGINE: No supported backend configured"
+                      );
+                  }
+              }
+
+              GradientDrawable round(int color) {
+                  GradientDrawable d = new GradientDrawable();
+                  d.setColor(color);
+                  d.setCornerRadius(22);
+                  return d;
               }
           }
           EOF
@@ -185,6 +283,8 @@ jobs:
           test -f settings.gradle
           test -f app/build.gradle
           test -f app/src/main/AndroidManifest.xml
+          test -f app/src/main/java/com/ahmed/hackrom/MainActivity.java
+          test -f app/src/main/res/drawable/hackrom_icon.png
 
       - name: Build APK
         run: gradle --no-daemon assembleDebug
@@ -192,7 +292,7 @@ jobs:
       - name: Upload HackROM APK
         uses: actions/upload-artifact@v4
         with:
-          name: HackROM-APK
+          name: HackROM-3.0-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           
