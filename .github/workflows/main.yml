@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    name: Build HackROM
+    name: Build HackROM Android APK
     runs-on: ubuntu-latest
 
     steps:
@@ -25,24 +25,28 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK Licenses
-        run: yes | sdkmanager --licenses || true
+      - name: Setup Android SDK and Accept Licenses
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
 
       - name: Install Android SDK Packages
         run: |
-          sdkmanager "platform-tools"
-          sdkmanager "platforms;android-35"
-          sdkmanager "build-tools;35.0.0"
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
-      - name: Setup Gradle 8.9
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
+      - name: Install Gradle 8.9
+        run: |
+          curl -fL \
+            https://services.gradle.org/distributions/gradle-8.9-bin.zip \
+            -o gradle.zip
+          unzip -q gradle.zip -d "$HOME"
+          echo "$HOME/gradle-8.9/bin" >> "$GITHUB_PATH"
 
-      - name: Generate Android Project
+      - name: Generate HackROM Project
         shell: bash
         run: |
           mkdir -p app/src/main/java/com/ahmed/hackrom
@@ -141,7 +145,7 @@ jobs:
                   root.addView(title);
 
                   TextView subtitle = new TextView(this);
-                  subtitle.setText("VIRTUAL ANDROID ROM LIBRARY");
+                  subtitle.setText("VIRTUAL ROM LIBRARY");
                   subtitle.setTextColor(Color.LTGRAY);
                   subtitle.setGravity(Gravity.CENTER);
                   root.addView(subtitle);
@@ -176,13 +180,13 @@ jobs:
           }
           EOF
 
-      - name: Verify Gradle Project
+      - name: Verify Project
         run: |
           test -f settings.gradle
           test -f app/build.gradle
           test -f app/src/main/AndroidManifest.xml
 
-      - name: Build HackROM APK
+      - name: Build APK
         run: gradle --no-daemon assembleDebug
 
       - name: Upload HackROM APK
